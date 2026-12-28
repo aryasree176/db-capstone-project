@@ -1,34 +1,33 @@
-"""Interactive example for the MySQL booking procedures."""
+"""Run against the isolated Little Lemon test database."""
 import os
 import mysql.connector
 
 def main():
-    db = mysql.connector.connect(
+    connection = mysql.connector.connect(
         host=os.getenv("MYSQL_HOST", "127.0.0.1"),
         port=int(os.getenv("MYSQL_PORT", "3306")),
         user=os.getenv("MYSQL_USER", "root"),
         password=os.getenv("MYSQL_PASSWORD", ""),
-        database="little_lemon",
+        database="little_lemon_capstone",
         autocommit=True,
     )
+    cursor = connection.cursor()
+    def call(sql, params=()):
+        cursor.execute(sql, params)
+        print(cursor.fetchall())
+        while cursor.nextset():
+            if cursor.with_rows:
+                print(cursor.fetchall())
     try:
-        cur = db.cursor()
-        # Procedures own their transactions. Use a dedicated connection.
-        start, end = "2027-01-15 18:00:00", "2027-01-15 19:30:00"
-        result = cur.callproc("GetMaxQuantity", (start, end, None, 0))
-        print("Largest free table:", result[3])
-        result = cur.callproc("AddBooking", (2, "Test guest", start, end, 3, 0))
-        booking_id = result[5]
-        print("Created booking:", booking_id)
+        call("CALL GetMaxQuantity()")
+        call("CALL AddBooking(%s,%s,%s,%s)", (99, "99", 99, "2022-12-10"))
         try:
-            cur.callproc("UpdateBooking", (booking_id, 2, "Test guest", start, end, 4))
-            print("Updated booking")
+            call("CALL UpdateBooking(%s,%s)", (99, "2022-12-11"))
         finally:
-            cur.callproc("CancelBooking", (booking_id,))
-            print("Cancelled booking")
-        cur.close()
+            call("CALL CancelBooking(%s)", (99,))
     finally:
-        db.close()
+        cursor.close()
+        connection.close()
 
 if __name__ == "__main__":
     main()

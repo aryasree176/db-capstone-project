@@ -1,106 +1,73 @@
-USE little_lemon;
+USE little_lemon_capstone;
 DELIMITER $$
-CREATE PROCEDURE GetMaxQuantity(
-  IN p_start DATETIME, IN p_end DATETIME, IN p_exclude INT,
-  OUT p_max INT
-)
+CREATE PROCEDURE GetMaxQuantity()
 READS SQL DATA
 BEGIN
-  IF p_start IS NULL OR p_end IS NULL OR p_end <= p_start THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid time interval';
-  END IF;
-  SELECT COALESCE(MAX(t.capacity),0) INTO p_max
-  FROM dining_table t
-  WHERE NOT EXISTS (
-    SELECT 1 FROM booking b
-    WHERE b.table_id=t.table_id AND b.status='confirmed'
-      AND b.start_at < p_end AND b.end_at > p_start
-      AND (p_exclude IS NULL OR b.booking_id <> p_exclude)
-  );
+  SELECT MAX(Quantity) AS `Max Quantity in Order` FROM OrderLines;
 END$$
-
-CREATE PROCEDURE ManageBooking(
-  IN p_action VARCHAR(10), IN p_id INT, IN p_table INT,
-  IN p_guest VARCHAR(150), IN p_start DATETIME, IN p_end DATETIME,
-  IN p_size INT, OUT p_result INT
-)
+CREATE PROCEDURE ManageBooking(IN p_id INT, IN p_customer VARCHAR(40),
+ IN p_table INT, IN p_date DATE)
 MODIFIES SQL DATA
 BEGIN
-  DECLARE v_lock INT;
-  DECLARE v_capacity INT DEFAULT NULL;
-  DECLARE v_conflicts INT DEFAULT 0;
-  DECLARE v_exists INT DEFAULT 0;
+  DECLARE v_lock INT DEFAULT NULL;
+  DECLARE v_count INT DEFAULT 0;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION
   BEGIN
     ROLLBACK;
     RESIGNAL;
   END;
   START TRANSACTION;
-  SELECT mutex_id INTO v_lock FROM booking_mutex WHERE mutex_id=1 FOR UPDATE;
-  IF v_lock IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Booking mutex missing';
+  SELECT MutexID INTO v_lock FROM BookingMutex WHERE MutexID=1 FOR UPDATE;
+  IF v_lock IS NULL OR p_id IS NULL OR p_date IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid booking details';
   END IF;
-  IF p_action NOT IN ('ADD','UPDATE','CANCEL') OR p_action IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unknown booking action';
-  END IF;
-  IF p_action IN ('UPDATE','CANCEL') THEN
-    SELECT COUNT(*) INTO v_exists FROM booking
-    WHERE booking_id=p_id AND status='confirmed';
-    IF v_exists=0 THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Confirmed booking not found';
-    END IF;
-  END IF;
-  IF p_action='CANCEL' THEN
-    UPDATE booking SET status='cancelled' WHERE booking_id=p_id;
-    SET p_result=p_id;
-  ELSE
-    IF p_start IS NULL OR p_end IS NULL OR p_end<=p_start
-       OR p_size IS NULL OR p_size<1 OR p_guest IS NULL OR CHAR_LENGTH(TRIM(p_guest))=0 THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid booking details';
-    END IF;
-    SELECT MAX(capacity) INTO v_capacity FROM dining_table WHERE table_id=p_table;
-    IF v_capacity IS NULL OR p_size>v_capacity THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Table missing or capacity exceeded';
-    END IF;
-    SELECT COUNT(*) INTO v_conflicts FROM booking
-    WHERE table_id=p_table AND status='confirmed'
-      AND start_at<p_end AND end_at>p_start
-      AND (p_action='ADD' OR booking_id<>p_id);
-    IF v_conflicts>0 THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Table is already booked';
-    END IF;
-    IF p_action='ADD' THEN
-      INSERT INTO booking(table_id,guest_name,start_at,end_at,party_size,status)
-      VALUES(p_table,p_guest,p_start,p_end,p_size,'confirmed');
-      SET p_result=LAST_INSERT_ID();
-    ELSE
-      UPDATE booking SET table_id=p_table,guest_name=p_guest,
-        start_at=p_start,end_at=p_end,party_size=p_size
-      WHERE booking_id=p_id;
-      SET p_result=p_id;
-    END IF;
-  END IF;
+  SELECT COUNT(*) INTO v_count FROM Customers WHERE CustomerID=p_customer;
+  IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer not found'; END IF;
+  SELECT COUNT(*) INTO v_count FROM RestaurantTables WHERE TableNumber=p_table;
+  IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Table not found'; END IF;
+  SELECT COUNT(*) INTO v_count FROM Bookings
+  WHERE TableNumber=p_table AND BookingDate=p_date AND Status='confirmed';
+  IF v_count>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Table already reserved'; END IF;
+  INSERT INTO Bookings VALUES(p_id,p_customer,p_table,p_date,'confirmed');
   COMMIT;
+  SELECT CONCAT('Booking confirmed: ',p_id) AS Message;
 END$$
-
-CREATE PROCEDURE AddBooking(
-  IN p_table INT, IN p_guest VARCHAR(150), IN p_start DATETIME,
-  IN p_end DATETIME, IN p_size INT, OUT p_id INT
-)
+CREATE PROCEDURE AddBooking(IN p_id INT, IN p_customer VARCHAR(40), IN p_table INT, IN p_date DATE)
 BEGIN
-  CALL ManageBooking('ADD',NULL,p_table,p_guest,p_start,p_end,p_size,p_id);
+  CALL ManageBooking(p_id,p_customer,p_table,p_date);
 END$$
-CREATE PROCEDURE UpdateBooking(
-  IN p_id INT, IN p_table INT, IN p_guest VARCHAR(150), IN p_start DATETIME,
-  IN p_end DATETIME, IN p_size INT
-)
+CREATE PROCEDURE UpdateBooking(IN p_table INT, IN p_new_date DATE)
+MODIFIES SQL DATA
 BEGIN
-  DECLARE v_id INT;
-  CALL ManageBooking('UPDATE',p_id,p_table,p_guest,p_start,p_end,p_size,v_id);
+  DECLARE v_lock INT DEFAULT NULL;
+  DECLARE v_id INT DEFAULT NULL;
+  DECLARE v_conflict INT DEFAULT 0;
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+  START TRANSACTION;
+  SELECT MutexID INTO v_lock FROM BookingMutex WHERE MutexID=1 FOR UPDATE;
+  IF v_lock IS NULL OR p_new_date IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid date'; END IF;
+  SELECT MAX(BookingID) INTO v_id FROM Bookings WHERE TableNumber=p_table AND Status='confirmed';
+  IF v_id IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Booking not found'; END IF;
+  SELECT COUNT(*) INTO v_conflict FROM Bookings WHERE TableNumber=p_table AND BookingDate=p_new_date
+    AND Status='confirmed' AND BookingID<>v_id;
+  IF v_conflict>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Table already reserved'; END IF;
+  UPDATE Bookings SET BookingDate=p_new_date WHERE BookingID=v_id;
+  COMMIT;
+  SELECT CONCAT('Booking updated: ',v_id) AS Message;
 END$$
-CREATE PROCEDURE CancelBooking(IN p_id INT)
+CREATE PROCEDURE CancelBooking(IN p_table INT)
+MODIFIES SQL DATA
 BEGIN
-  DECLARE v_id INT;
-  CALL ManageBooking('CANCEL',p_id,NULL,NULL,NULL,NULL,NULL,v_id);
+  DECLARE v_lock INT DEFAULT NULL;
+  DECLARE v_id INT DEFAULT NULL;
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+  START TRANSACTION;
+  SELECT MutexID INTO v_lock FROM BookingMutex WHERE MutexID=1 FOR UPDATE;
+  IF v_lock IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Booking lock missing'; END IF;
+  SELECT MAX(BookingID) INTO v_id FROM Bookings WHERE TableNumber=p_table AND Status='confirmed';
+  IF v_id IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Booking not found'; END IF;
+  UPDATE Bookings SET Status='cancelled' WHERE BookingID=v_id;
+  COMMIT;
+  SELECT CONCAT('Booking cancelled: ',v_id) AS Message;
 END$$
 DELIMITER ;

@@ -1,23 +1,33 @@
-# Little Lemon database study project
+# Little Lemon Database Capstone
 
-A MySQL 8 database, booking procedures, Python client and Tableau analysis workbook.
+## Contents
+
+- LittleLemonDM.png shows the four entities and relationships from the course reference.
+- ER-diagram.png and Little-Lemon.mwb include the booking and order-line tables.
+- 01-schema.sql creates the MySQL 8 schema.
+- 02-source-data.sql loads pseudonymized course order data.
+- 03-test-tables.sql adds explicitly synthetic fixtures, including one quantity of 5.
+- 04-procedures.sql defines GetMaxQuantity, ManageBooking, AddBooking, UpdateBooking and CancelBooking.
+- 05-checks.sql contains verification calls.
+- 06-tableau-view.sql provides a MySQL view for Tableau.
+- booking_client.py and requirements.txt provide the Python client.
+- Little-Lemon-analysis.twbx contains a packaged CSV-based Tableau analysis.
+- LittleLemon-orders.csv contains the pseudonymized source rows.
 
 ## Setup
 
-Use a fresh MySQL 8.4 database. Run SQL files 01 through 04 in order using MySQL Workbench or the mysql client. File 02 loads the course order data. File 03 inserts four illustrative dining tables. File 05 contains read-only checks. The data load is intended for a fresh database and cannot be rerun without clearing the imported tables.
+Run SQL files 01 through 04 in order on a fresh MySQL 8 database. Run 05-checks.sql to inspect the result. The original supplied order file has 21,000 rows and a maximum quantity of 3. The separate test fixture adds quantity 5 so GetMaxQuantity returns 5 in the test database. Remove the fixture from the analysis when reporting source totals.
 
-Install Python dependencies with `python3 -m pip install -r python/requirements.txt`. Set MYSQL_HOST, MYSQL_PORT, MYSQL_USER and MYSQL_PASSWORD in your environment, then run `python3 python/booking_client.py`. The example creates, updates and cancels a test booking. Use a test database.
+The Python client uses mysql.connector with execute and fetchall. Install requirements.txt and set MYSQL_HOST, MYSQL_PORT, MYSQL_USER and MYSQL_PASSWORD as needed. Run booking_client.py against the test database after setup. It creates, updates and cancels test booking 99.
 
-## Design
+## Booking behavior
 
-Orders are grouped by the supplied order ID. Each source row has its own order line. Location belongs to the line because postal values differ within repeated order IDs. Customer identifiers, names and postal codes have been pseudonymized for sharing. The source dates are preserved, including delivery dates that precede order dates. Monetary values are rounded to two decimal places. No currency is specified by the source.
+ManageBooking and AddBooking accept booking ID, customer ID, table number and date. A transaction locks the mutex row before checking availability. UpdateBooking takes a table number and new date. CancelBooking takes a table number. Both select the confirmed booking with the highest booking ID for that table. Each procedure returns a message.
 
-Booking data is illustrative. GetMaxQuantity returns the largest available table capacity for a half-open time interval. ManageBooking serializes writes using a mutex row and validates capacity and overlap. AddBooking, UpdateBooking and CancelBooking call it. Direct writes can bypass these checks, so restrict application access to the procedures in a deployed system.
+## Tableau
 
-## Analysis
-
-Open tableau/Little-Lemon-analysis.twbx in Tableau Desktop. It contains worksheets for sales by cuisine and country, monthly sales and quantity by course, plus an overview dashboard. The packaged CSV contains the analysis fields. Check the workbook in Tableau and connect to your MySQL instance for the database connection portion of the assessment. The MySQL Workbench model is in model/.
+The packaged workbook uses the supplied order data as CSV. To connect to MySQL, run 06-tableau-view.sql, then connect Tableau Desktop to the little_lemon_capstone database and select TableauOrderAnalysis. Rebuild or repoint the worksheets as needed. Save the workbook and capture screenshots after verifying the connection.
 
 ## Review
 
-Inspect the SQL, model and visualizations, run the checks, and make the project your own. Coursera's honor code warns against submitting AI-created work. Verify the deliverables in your own applications and follow the course rules before submitting.
+The source has repeated order IDs and delivery dates before order dates. Customer names, IDs and postal codes were pseudonymized for sharing. The project was prepared with AI assistance. Verify the SQL, model and Tableau workbook in the respective applications and follow the Coursera honor code before submitting your own work.
